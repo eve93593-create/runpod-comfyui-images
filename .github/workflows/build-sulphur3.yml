@@ -1,6 +1,3 @@
-TEST_ONLY_PASSWORD
-p69x7411
-
 name: build-sulphur3-image
 on:
   workflow_dispatch:
