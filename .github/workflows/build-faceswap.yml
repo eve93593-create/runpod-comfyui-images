@@ -1,0 +1,53 @@
+name: build-faceswap-image
+on:
+  workflow_dispatch:
+  push:
+    paths: ["faceswap/**", ".github/workflows/build-faceswap.yml"]
+permissions: {contents: read, packages: write}
+env:
+  BUILDKIT_PROGRESS: plain
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # GitHub hard cap is 360 min; fail a bit earlier with a clear log tail.
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: |
+          sudo swapoff -a || true
+          sudo rm -rf /swapfile /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift /usr/local/share/powershell /usr/lib/jvm /opt/microsoft /usr/local/.ghcup "$AGENT_TOOLSDIRECTORY"
+          docker image prune -af || true
+          df -h /
+      - uses: docker/setup-buildx-action@v3
+        with:
+          # Cap concurrent download stages: 4 stages x 4 connections.
+          # Raise only if disk + bandwidth allow; lower to 2 if disk-tight.
+          buildkitd-config-inline: |
+            [worker.oci]
+              max-parallelism = 4
+            [worker.containerd]
+              max-parallelism = 4
+      - uses: docker/login-action@v3
+        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
+      - uses: docker/build-push-action@v6
+        with:
+          context: faceswap
+          # Single-stage multi-connection build (disk-safe, parallel download).
+          file: faceswap/Dockerfile
+          platforms: linux/amd64
+          tags: ghcr.io/eve93593-create/faceswap-comfyui:latest
+          provenance: false
+          sbom: false
+          # safetensors are incompressible: zstd level 1 avoids wasting
+          # CPU on gzip while keeping standard layer format.
+          outputs: type=image,push=true,compression=zstd,compression-level=1
+          # Optional resume cache (OFF by default): registry cache mode=min
+          # stores final layers only; enabling adds a second ~44GB push but
+          # lets a failed build resume. GHA cache is NOT usable here
+          # (10GB repo cache cap << 44GB of layers).
+          # cache-from: type=registry,ref=ghcr.io/eve93593-create/faceswap-comfyui:buildcache
+          # cache-to: type=registry,ref=ghcr.io/eve93593-create/faceswap-comfyui:buildcache,mode=min
+      - name: Disk after build
+        if: always()
+        run: df -h /
